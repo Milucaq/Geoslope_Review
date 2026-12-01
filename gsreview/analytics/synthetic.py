@@ -248,3 +248,54 @@ def generate_synthetic_monitoring_data(config: SyntheticConfig | None = None) ->
         "semilla": cfg.seed,
     }
     return {"records": records_df, "episodes": episodes_df, "summary": summary, "config": cfg}
+
+
+CSV_EXPORT_COLUMNS = (
+    "source_record_id",
+    "prism_id",
+    "timestamp",
+    "easting",
+    "northing",
+    "rl",
+    "reported_3d_movement_mm",
+    "movement_rate_mm_per_day",
+    "elapsed_hours",
+)
+
+
+def export_synthetic_records_to_csv(records_df: pd.DataFrame) -> bytes:
+    """Exporta mediciones sintéticas evaluables en formato CSV compatible con validate_csv."""
+    if records_df is None or records_df.empty:
+        raise ValidationError("No existen mediciones sintéticas para exportar.")
+    missing = [col for col in CSV_EXPORT_COLUMNS if col not in records_df.columns]
+    if missing:
+        raise ValidationError("Faltan columnas requeridas para exportar: " + ", ".join(missing))
+
+    export_df = records_df.copy()
+    if "model_eligible" in export_df.columns:
+        export_df = export_df.loc[export_df["model_eligible"].fillna(False)].copy()
+    export_df = export_df.dropna(
+        subset=["easting", "northing", "rl", "reported_3d_movement_mm", "movement_rate_mm_per_day"]
+    ).copy()
+    if export_df.empty:
+        raise ValidationError("No hay registros evaluables válidos para exportar a CSV.")
+
+    ts = pd.to_datetime(export_df["timestamp"], errors="coerce", utc=True)
+    export_df["timestamp"] = ts.dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    export_df = export_df.loc[:, CSV_EXPORT_COLUMNS]
+    return export_df.to_csv(index=False, lineterminator="\n").encode("utf-8")
+
+
+def sample_demo_csv_bytes(seed: int = 42) -> bytes:
+    """Genera un archivo CSV de demostración válido y listo para importar en GeoSlope Review."""
+    scenario = generate_synthetic_monitoring_data(
+        SyntheticConfig(
+            n_prisms=6,
+            days=10,
+            cadence_hours=12,
+            deformed_fraction=0.33,
+            noise_mm=0.30,
+            seed=seed,
+        )
+    )
+    return export_synthetic_records_to_csv(scenario["records"])
