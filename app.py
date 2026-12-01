@@ -78,7 +78,27 @@ def main():
         if "challenge" in st.session_state and "expir" in str(e):
             st.session_state.pop("challenge", None)
     except Exception as exc:
-        logging.getLogger(__name__).error("GeoSlope error: %s", type(exc).__name__)
+        original = getattr(exc, "orig", exc)
+        detail = str(original).lower()
+        code = getattr(original, "sqlstate", None)
+        reason = "unclassified"
+        for markers, category in (
+            (("certificate", "sslrootcert", "ssl error", "ssl handshake"), "tls"),
+            (("password authentication failed", "authentication failed", "wrong password"), "authentication"),
+            (("tenant or user not found", "tenant not found", "user not found"), "pooler_identity"),
+            (("could not translate host", "name or service not known"), "dns"),
+            (("timeout", "timed out", "connection refused", "network is unreachable"), "network"),
+            (("permission denied",), "permission"),
+            (("does not exist",), "missing_object"),
+        ):
+            if any(marker in detail for marker in markers):
+                reason = category
+                break
+        logging.getLogger(__name__).error(
+            "GeoSlope error: %s; category=%s; sqlstate=%s",
+            type(exc).__name__, reason,
+            code if isinstance(code, str) and len(code) == 5 and code.isalnum() else "none",
+        )
         st.error(
             "No se pudo completar la operación. Verifica la instalación y la integridad de los datos; el administrador puede consultar la documentación local."
         )
