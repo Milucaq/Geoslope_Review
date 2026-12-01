@@ -101,7 +101,12 @@ class BackupService:
                 if records:
                     c.execute(t.insert(), records)
             self.auth._audit(c, actor["id"], "backup_restored", detail={"sessions_revoked": True})
-            if reviews:
+            if reviews and self.store.engine.dialect.name == "postgresql":
+                c.execute(text("INSERT INTO scenario_reviews "
+                    "(id,actor,scenario,data_version,context,version,payload,created_at) "
+                    "VALUES (:id,:actor,:scenario,:data_version,:context,:version,:payload,:created_at) "
+                    "ON CONFLICT DO NOTHING"), reviews)
+            elif reviews:
                 self._attach_reviews(c, initialize=True)
                 c.execute(text("INSERT OR IGNORE INTO scenario_backup.scenario_reviews "
                     "(id,actor,scenario,data_version,context,version,payload,created_at) "
@@ -126,6 +131,8 @@ class BackupService:
         return True
 
     def _review_snapshot(self, connection):
+        if self.store.engine.dialect.name == "postgresql":
+            return [dict(row) for row in connection.execute(text("SELECT * FROM scenario_reviews")).mappings()]
         if not self._attach_reviews(connection):
             return []
         return [dict(row) for row in connection.execute(text("SELECT * FROM scenario_backup.scenario_reviews")).mappings()]
