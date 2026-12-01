@@ -1,6 +1,7 @@
 """Único punto de navegación; ninguna vista puede evitar el guard de sesión."""
 
 import os
+import logging
 import sys
 from pathlib import Path
 
@@ -76,7 +77,8 @@ def main():
         st.error(str(e))
         if "challenge" in st.session_state and "expir" in str(e):
             st.session_state.pop("challenge", None)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).error("GeoSlope error: %s", type(exc).__name__)
         st.error(
             "No se pudo completar la operación. Verifica la instalación y la integridad de los datos; el administrador puede consultar la documentación local."
         )
