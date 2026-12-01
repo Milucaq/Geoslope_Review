@@ -172,8 +172,14 @@ class Store:
                 pool_pre_ping=True, pool_size=2, max_overflow=2,
                 hide_parameters=True,
                 connect_args={"sslmode": "verify-full", "connect_timeout": 15,
-                              "options": "-c search_path=geoslope,pg_catalog"},
+                              "sslrootcert": os.environ.get("GEOSLOPE_DB_CA", "system")},
             )
+            @event.listens_for(self.engine, "connect")
+            def postgres_schema(connection, _):
+                with connection.cursor() as cursor:
+                    cursor.execute("SET search_path TO geoslope, pg_catalog")
+                connection.commit()
+
             with self.tx() as c:
                 version = c.scalar(select(app_metadata.c.value).where(
                     app_metadata.c.key == "schema_version"))
@@ -181,6 +187,7 @@ class Store:
                     raise RuntimeError("Esquema PostgreSQL incompatible")
                 c.execute(text("SELECT 1 FROM workspace_records LIMIT 1"))
                 c.execute(text("SELECT 1 FROM scenario_reviews LIMIT 1"))
+                c.execute(text("SELECT 1 FROM backup_blobs LIMIT 1"))
             return
         self.engine = create_engine(
             "sqlite:///" + str(self.path),
