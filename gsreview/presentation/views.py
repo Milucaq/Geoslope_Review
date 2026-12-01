@@ -1236,12 +1236,22 @@ def assistant_view(c, token):
                 }.get(msg["mode"], "Datos verificados")
                 st.caption(mode_label)
 
-    typed_prompt = st.chat_input("Consulta sobre prismas, episodios, calidad de datos o CSV...")
-    prompt = queued_prompt or typed_prompt
+    with st.form("assistant_prompt_form", clear_on_submit=True):
+        in_col, btn_col = st.columns([5.2, 1.0])
+        typed_prompt = in_col.text_input(
+            "Consulta",
+            placeholder="Consulta sobre prismas, episodios, calidad de datos o CSV...",
+            label_visibility="collapsed",
+            key="assistant_prompt_input",
+        )
+        submitted = btn_col.form_submit_button("Enviar", type="primary", width="stretch")
+
+    prompt = queued_prompt or (typed_prompt.strip() if submitted else "")
     if prompt:
         history = list(st.session_state.assistant_messages)
         st.session_state.assistant_messages.append({"role": "user", "content": prompt})
-        result = c.assistant.ask(token, prompt, history=history, prefer_ai=bool(prefer_ai))
+        with st.spinner("Consultando datos verificados..."):
+            result = c.assistant.ask(token, prompt, history=history, prefer_ai=bool(prefer_ai))
         st.session_state.assistant_messages.append(
             {"role": "assistant", "content": result["answer"], "mode": result["mode"]}
         )

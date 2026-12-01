@@ -307,7 +307,11 @@ class AssistantService:
         body = {
             "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 650},
+            "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": 1500,
+                "thinkingConfig": {"thinkingBudget": 0},
+            },
         }
         payload = json.dumps(body).encode("utf-8")
         url = f"{GEMINI_ENDPOINT_TEMPLATE.format(model=model)}?key={api_key}"
