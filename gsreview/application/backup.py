@@ -33,6 +33,11 @@ class BackupService:
             ciphertext = self.auth.cipher.encrypt(payload).encode()
             name = "backup_" + db.uid() + ".gsbackup"
             path = self.directory / name
+            if self.store.engine.dialect.name == "postgresql":
+                c.execute(text("INSERT INTO backup_blobs (filename,ciphertext,sha256) "
+                               "VALUES (:name,:ciphertext,:sha)"),
+                          {"name": name, "ciphertext": ciphertext,
+                           "sha": hashlib.sha256(ciphertext).hexdigest()})
             path.write_bytes(ciphertext)
             path.chmod(0o600)
             c.execute(
@@ -48,6 +53,23 @@ class BackupService:
 
     def list(self, token):
         self.auth.authorize(token, "backup")
+        if self.store.engine.dialect.name == "postgresql":
+            with self.store.tx() as c:
+                self.auth.guard(c, token, "backup")
+                rows = c.execute(text("SELECT filename,ciphertext,sha256 FROM backup_blobs")).mappings()
+                paths = []
+                for row in rows:
+                    name = row["filename"]
+                    if Path(name).name != name or not name.endswith(".gsbackup"):
+                        raise ValidationError("Nombre de copia inválido.")
+                    content = bytes(row["ciphertext"])
+                    if hashlib.sha256(content).hexdigest() != row["sha256"]:
+                        raise ValidationError("Copia cifrada alterada.")
+                    path = self.directory / name
+                    path.write_bytes(content)
+                    path.chmod(0o600)
+                    paths.append(path)
+                return sorted(paths)
         return sorted(self.directory.glob("*.gsbackup"))
 
     def restore(self, token, content):
@@ -101,7 +123,12 @@ class BackupService:
                 if records:
                     c.execute(t.insert(), records)
             self.auth._audit(c, actor["id"], "backup_restored", detail={"sessions_revoked": True})
-            if reviews:
+            if reviews and self.store.engine.dialect.name == "postgresql":
+                c.execute(text("INSERT INTO scenario_reviews "
+                    "(id,actor,scenario,data_version,context,version,payload,created_at) "
+                    "VALUES (:id,:actor,:scenario,:data_version,:context,:version,:payload,:created_at) "
+                    "ON CONFLICT DO NOTHING"), reviews)
+            elif reviews:
                 self._attach_reviews(c, initialize=True)
                 c.execute(text("INSERT OR IGNORE INTO scenario_backup.scenario_reviews "
                     "(id,actor,scenario,data_version,context,version,payload,created_at) "
@@ -126,6 +153,8 @@ class BackupService:
         return True
 
     def _review_snapshot(self, connection):
+        if self.store.engine.dialect.name == "postgresql":
+            return [dict(row) for row in connection.execute(text("SELECT * FROM scenario_reviews")).mappings()]
         if not self._attach_reviews(connection):
             return []
         return [dict(row) for row in connection.execute(text("SELECT * FROM scenario_backup.scenario_reviews")).mappings()]

@@ -9,7 +9,9 @@ from gsreview.infrastructure.scenario_reviews import ScenarioReviews
 
 class ScenarioReviewService:
     def __init__(self, auth, path):
-        self.auth, self.repository = auth, ScenarioReviews(path)
+        self.auth = auth
+        store = auth.store if auth.store.engine.dialect.name == "postgresql" else None
+        self.repository = ScenarioReviews(path, store=store)
 
     def listing(self, token, scenario_id, frame):
         actor = self.auth.authorize(token, "review")
@@ -28,7 +30,8 @@ class ScenarioReviewService:
             saved = self.repository.append(actor["id"], context_id(context), decision.expected_version,
                 context | decision.model_dump(exclude={"expected_version"}) |
                 {"actor_id": actor["id"], "reviewer": actor["display_name"],
-                 "created_at": datetime.fromtimestamp(self.auth.clock(), timezone.utc).isoformat()})
+                 "created_at": datetime.fromtimestamp(self.auth.clock(), timezone.utc).isoformat()},
+                connection=connection)
         return saved
 
 

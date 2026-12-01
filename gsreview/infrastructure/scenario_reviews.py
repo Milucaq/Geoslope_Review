@@ -12,8 +12,9 @@ from gsreview.domain.rules import ValidationError
 
 
 class ScenarioReviews:
-    def __init__(self, path):
+    def __init__(self, path, store=None):
         self.path = Path(path)
+        self.store = store
 
     def _engine(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -49,6 +50,13 @@ class ScenarioReviews:
             connection.exec_driver_sql("PRAGMA user_version=1")
 
     def records(self, actor, scenario, data_version):
+        if self.store is not None:
+            with self.store.engine.connect() as connection:
+                rows = connection.execute(text(
+                    "SELECT payload FROM scenario_reviews WHERE actor=:actor AND scenario=:scenario "
+                    "AND data_version=:data_version ORDER BY created_at, version"
+                ), {"actor": actor, "scenario": scenario, "data_version": data_version}).scalars()
+                return [json.loads(row) for row in rows]
         if not self.path.exists():
             return []
         engine = self._engine()
@@ -63,7 +71,24 @@ class ScenarioReviews:
         finally:
             engine.dispose()
 
-    def append(self, actor, context, expected_version, payload):
+    def append(self, actor, context, expected_version, payload, connection=None):
+        if self.store is not None:
+            if connection is None:
+                with self.store.tx() as c:
+                    return self.append(actor, context, expected_version, payload, c)
+            current = connection.execute(text(
+                "SELECT COALESCE(MAX(version),0) FROM scenario_reviews WHERE actor=:actor AND context=:context"
+            ), {"actor": actor, "context": context}).scalar()
+            if current != expected_version:
+                raise ValidationError("La revisión cambió. Recarga antes de guardar otra versión.")
+            saved = payload | {"version": current+1, "review_id": uuid.uuid4().hex}
+            connection.execute(text(
+                "INSERT INTO scenario_reviews (id,actor,scenario,data_version,context,version,payload,created_at) "
+                "VALUES (:id,:actor,:scenario,:data_version,:context,:version,:payload,:created_at)"
+            ), {"id": saved["review_id"], "actor": actor, "scenario": saved["scenario_id"],
+                "data_version": saved["data_version"], "context": context, "version": current+1,
+                "payload": json.dumps(saved, ensure_ascii=False, allow_nan=False), "created_at": saved["created_at"]})
+            return saved
         engine = self._engine()
         try:
             with engine.connect() as connection:

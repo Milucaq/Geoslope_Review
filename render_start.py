@@ -18,7 +18,9 @@ def main():
     command = [sys.executable, "-m", "streamlit", "run", str(root / "app.py"),
                "--server.address=0.0.0.0", f"--server.port={port}", "--server.headless=true",
                "--server.enableXsrfProtection=true", "--server.enableCORS=true"]
-    return subprocess.call(command, cwd=root)
+    environment = os.environ.copy()
+    environment["GEOSLOPE_REQUIRE_POSTGRES"] = "1"
+    return subprocess.call(command, cwd=root, env=environment)
 
 
 if __name__ == "__main__":
