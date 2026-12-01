@@ -15,9 +15,12 @@ from scripts.verify_release_assets import verify
 
 
 def check():
-    keys = ("GEOSLOPE_SOURCE", "GEOSLOPE_RUNTIME", "GEOSLOPE_KEY_FILE", "RENDER")
+    keys = ("GEOSLOPE_SOURCE", "GEOSLOPE_RUNTIME", "GEOSLOPE_KEY_FILE", "RENDER",
+            "DATABASE_URL", "GEOSLOPE_MASTER_KEY", "GEOSLOPE_REQUIRE_POSTGRES")
     previous = {key: os.environ.get(key) for key in keys}
     try:
+        for key in ("DATABASE_URL", "GEOSLOPE_MASTER_KEY", "GEOSLOPE_REQUIRE_POSTGRES"):
+            os.environ.pop(key, None)
         with tempfile.TemporaryDirectory(prefix="geoslope-release-") as directory:
             os.environ.update(GEOSLOPE_SOURCE=str(ROOT / "ci_artifacts"), GEOSLOPE_RUNTIME=directory,
                               GEOSLOPE_KEY_FILE=str(Path(directory) / "master.key"), RENDER="true")
