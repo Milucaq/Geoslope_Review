@@ -12,6 +12,7 @@ def main():
     os.environ.setdefault("GEOSLOPE_SOURCE", str(root / "ci_artifacts"))
     os.environ.setdefault("GEOSLOPE_RUNTIME", str(Path(tempfile.gettempdir()) / "geoslope_review"))
     os.environ.setdefault("RENDER", "true")
+    os.environ.setdefault("GEOSLOPE_REQUIRE_POSTGRES", "1")
     port = int(os.environ.get("PORT", "10000"))
     if not 1 <= port <= 65535:
         raise ValueError("PORT must be a valid TCP port")
