@@ -102,6 +102,8 @@ def test_render_entry_keeps_configured_runtime_and_security_flags(monkeypatch, t
     assert "--server.enableCORS=true" in arguments
     assert os.environ["GEOSLOPE_RUNTIME"] == str(tmp_path)
     assert os.environ["RENDER"] == "true"
+    assert launch.call_args.kwargs["env"]["GEOSLOPE_REQUIRE_POSTGRES"] == "1"
+    assert "GEOSLOPE_REQUIRE_POSTGRES" not in os.environ
     monkeypatch.setenv("PORT", "65536")
     with pytest.raises(ValueError, match="TCP port"):
         render_start.main()
@@ -109,7 +111,10 @@ def test_render_entry_keeps_configured_runtime_and_security_flags(monkeypatch, t
 
 def test_clean_start_from_an_unrelated_directory_without_private_inputs(tmp_path):
     root = Path(__file__).resolve().parents[1]
-    environment = os.environ | {"GEOSLOPE_KEY_FILE": str(tmp_path / "must-not-be-created.key")}
+    environment = os.environ | {"GEOSLOPE_KEY_FILE": str(tmp_path / "must-not-be-created.key"),
+                                "GEOSLOPE_REQUIRE_POSTGRES": "1",
+                                "DATABASE_URL": "invalid-test-url",
+                                "GEOSLOPE_MASTER_KEY": "invalid-test-key"}
     result = subprocess.run([sys.executable, str(root / "scripts/verify_clean_start.py")], cwd=tmp_path,
                             capture_output=True, text=True, check=True, env=environment)
     report = json.loads(result.stdout)
