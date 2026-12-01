@@ -24,8 +24,11 @@ def matches(encoded, value):
 
 
 class LocalCipher:
-    def __init__(self, path):
+    def __init__(self, path, key=None):
         self.path = Path(path)
+        if key is not None:
+            self.fernet = Fernet(key.encode())
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             fd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
