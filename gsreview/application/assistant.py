@@ -73,6 +73,11 @@ DOMAIN_KEYWORDS = (
     "pronostico",
     "chronos",
     "escenario",
+    "mina",
+    "sitio",
+    "sector",
+    "banco",
+    "ubicacion",
     "john henry",
     "west wall",
     "century",
@@ -170,6 +175,16 @@ class AssistantService:
     ) -> dict:
         """Extrae un resumen verificado de los datos actuales autorizados (histórico o escenario activo)."""
         self.auth.authorize(token, "read")
+        from gsreview.application.scenarios import SCENARIOS
+
+        scenario_meta = SCENARIOS.get(scenario_id, SCENARIOS["historical"])
+        site_names = {
+            "historical": "West Wall (Century Mine · caso histórico de referencia)",
+            "john_henry": "John Henry Mine (escenario experimental con instrumentación sintética)",
+            "external": "Datos externos cargados mediante archivo CSV",
+        }
+        site_name = site_names.get(scenario_id, scenario_meta.label)
+
         if scenario_id != "historical" and scenario_frame is not None and not scenario_frame.empty:
             frame = scenario_frame
             metric_col = (
@@ -197,6 +212,9 @@ class AssistantService:
             )
             return {
                 "active_scenario": scenario_id,
+                "scenario_label": scenario_meta.label,
+                "site_name": site_name,
+                "provenance": scenario_meta.provenance,
                 "total_prisms": int(frame["prism_id"].nunique()),
                 "total_records": int(len(frame)),
                 "evaluable_records": known,
@@ -247,6 +265,10 @@ class AssistantService:
         ]
 
         return {
+            "active_scenario": "historical",
+            "scenario_label": scenario_meta.label,
+            "site_name": site_name,
+            "provenance": scenario_meta.provenance,
             "total_prisms": int(rows["prism_id"].nunique()),
             "total_records": int(len(rows)),
             "evaluable_records": evaluable,
