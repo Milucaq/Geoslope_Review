@@ -29,9 +29,15 @@ class Container:
             runtime or os.environ.get("GEOSLOPE_RUNTIME", APP_ROOT / "data/runtime")
         ).resolve()
         self.brand = yaml.safe_load((APP_ROOT / "config/app_config.yaml").read_text())
-        self.store = Store(self.runtime / "geoslope_review.db")
+        database_url = os.environ.get("DATABASE_URL")
+        if os.environ.get("GEOSLOPE_REQUIRE_POSTGRES") == "1" and not database_url:
+            raise RuntimeError("Falta DATABASE_URL para el entorno cloud")
+        master_key = os.environ.get("GEOSLOPE_MASTER_KEY")
+        if database_url and not master_key:
+            raise RuntimeError("Falta GEOSLOPE_MASTER_KEY persistente")
+        self.store = Store(self.runtime / "geoslope_review.db", database_url=database_url)
         self.cipher = LocalCipher(
-            os.environ.get("GEOSLOPE_KEY_FILE", str(self.runtime / "master.key"))
+            os.environ.get("GEOSLOPE_KEY_FILE", str(self.runtime / "master.key")), key=master_key
         )
         self.auth = AuthService(self.store, self.cipher, **({"clock": clock} if clock else {}))
         self.reader = FrozenReader(self.source, APP_ROOT / "config/frozen_manifest.json")
