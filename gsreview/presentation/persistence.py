@@ -29,11 +29,12 @@ def open_scenario(c, token, object_id):
 
 def scenario_controls(c, token, active):
     with st.expander("Escenarios guardados · Nuevo / Guardar / Abrir"):
-        if os.environ.get("RENDER"):
-            st.warning("Render: la configuración actual usa almacenamiento temporal. Guardar en SQLite no garantiza "
-                       "recuperación tras reinicios o despliegues. Conserva los backups fuera de esta instancia.")
-        else:
-            st.caption("Los guardados permanecen en el almacenamiento local de esta instalación.")
+        if c.store.engine.dialect.name != "postgresql":
+            if os.environ.get("RENDER"):
+                st.warning("Render: la configuración actual usa almacenamiento temporal. Guardar en SQLite no garantiza "
+                           "recuperación tras reinicios o despliegues. Conserva los backups fuera de esta instancia.")
+            else:
+                st.caption("Los guardados permanecen en el almacenamiento local de esta instalación.")
         items = c.persistence.listing(token, "scenario")
         latest = {item["id"]: item for item in items}
         if latest:
