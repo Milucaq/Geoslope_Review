@@ -287,11 +287,11 @@ def export_synthetic_records_to_csv(records_df: pd.DataFrame) -> bytes:
 
 
 def sample_demo_csv_bytes(seed: int = 42) -> bytes:
-    """Genera un CSV demo regular (36 lecturas c/12h por prisma) apto para visor, anomalías y pronósticos."""
+    """Genera un CSV demo regular (72 lecturas c/12h por prisma) apto para visor, anomalías y pronósticos (24/72/168h)."""
     rng = np.random.default_rng(seed)
     start_ts = pd.Timestamp("2026-01-01T00:00:00Z")
     n_prisms = 6
-    n_steps = 36  # 18 días cada 12h -> >= 24 fechas regulares y >= 20 magnitudes conocidas
+    n_steps = 72  # 36 días cada 12h -> permite 3 folds completos incluso a 168h
     cadence_h = 12.0
     dt_days = cadence_h / 24.0
 
@@ -304,8 +304,8 @@ def sample_demo_csv_bytes(seed: int = 42) -> bytes:
         n0 = base_n + (idx % 3) * 16.0 + float(rng.normal(0.0, 0.8))
         rl0 = base_rl + float(rng.normal(0.0, 0.3))
         is_deformed = idx < 2
-        accel = float(rng.uniform(1.6, 2.8)) if is_deformed else 0.0
-        onset = 14
+        accel = float(rng.uniform(0.9, 1.5)) if is_deformed else 0.0
+        onset = 28
 
         cum_disp = 0.0
         prev_disp = 0.0

@@ -103,7 +103,7 @@ def test_assistant_guardrail_blocks_out_of_scope_without_calling_api(app, monkey
 
 
 def test_assistant_reads_active_external_scenario_and_demo_csv_is_valid(app, monkeypatch):
-    from gsreview.analytics.forecasting import HORIZONS, regular_series
+    from gsreview.analytics.forecasting import HORIZONS, forecast_and_evaluate, regular_series
     from gsreview.analytics.synthetic import sample_demo_csv_bytes
     from gsreview.application.csv_import import validate_csv
     from gsreview.application.external_spatial import prepare_external_points
@@ -116,8 +116,12 @@ def test_assistant_reads_active_external_scenario_and_demo_csv_is_valid(app, mon
     for pid in validated["prism_id"].unique():
         for horizon in HORIZONS:
             series_df, step, steps = regular_series(validated, pid, horizon)
-            assert len(series_df) == 36
+            assert len(series_df) == 72
             assert steps >= 2
+    s_df, step, steps = regular_series(validated, "DEMO-P01", 168)
+    _, scores = forecast_and_evaluate(s_df, step, steps)
+    assert not scores.empty
+    assert scores["fold"].nunique() == 3
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     svc = AssistantService(app.auth, app.reader, app.reviews, app_root=None)
