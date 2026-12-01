@@ -5,8 +5,9 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 
-os.environ["GEOSLOPE_SOURCE"] = str(root / "ci_artifacts")
-os.environ["GEOSLOPE_RUNTIME"] = "/tmp/geoslope_review"
+os.environ.setdefault("GEOSLOPE_SOURCE", str(root / "ci_artifacts"))
+os.environ.setdefault("GEOSLOPE_RUNTIME", "/tmp/geoslope_review")
+os.environ.setdefault("GEOSLOPE_REQUIRE_POSTGRES", "1")
 
 port = os.environ.get("PORT", "10000")
 
