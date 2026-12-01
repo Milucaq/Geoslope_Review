@@ -33,6 +33,11 @@ class BackupService:
             ciphertext = self.auth.cipher.encrypt(payload).encode()
             name = "backup_" + db.uid() + ".gsbackup"
             path = self.directory / name
+            if self.store.engine.dialect.name == "postgresql":
+                c.execute(text("INSERT INTO backup_blobs (filename,ciphertext,sha256) "
+                               "VALUES (:name,:ciphertext,:sha)"),
+                          {"name": name, "ciphertext": ciphertext,
+                           "sha": hashlib.sha256(ciphertext).hexdigest()})
             path.write_bytes(ciphertext)
             path.chmod(0o600)
             c.execute(
@@ -48,6 +53,23 @@ class BackupService:
 
     def list(self, token):
         self.auth.authorize(token, "backup")
+        if self.store.engine.dialect.name == "postgresql":
+            with self.store.tx() as c:
+                self.auth.guard(c, token, "backup")
+                rows = c.execute(text("SELECT filename,ciphertext,sha256 FROM backup_blobs")).mappings()
+                paths = []
+                for row in rows:
+                    name = row["filename"]
+                    if Path(name).name != name or not name.endswith(".gsbackup"):
+                        raise ValidationError("Nombre de copia inválido.")
+                    content = bytes(row["ciphertext"])
+                    if hashlib.sha256(content).hexdigest() != row["sha256"]:
+                        raise ValidationError("Copia cifrada alterada.")
+                    path = self.directory / name
+                    path.write_bytes(content)
+                    path.chmod(0o600)
+                    paths.append(path)
+                return sorted(paths)
         return sorted(self.directory.glob("*.gsbackup"))
 
     def restore(self, token, content):
