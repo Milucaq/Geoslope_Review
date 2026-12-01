@@ -27,6 +27,7 @@ NAV = (
     "Prismas",
     "Calidad de datos",
     "Reportes",
+    "Asistente",
     "Usuarios",
     "Auditoría",
     "Copias de seguridad",
@@ -39,10 +40,10 @@ NAV = (
 # --------------------------------------------------------------------------------------------
 
 
-def _head(label):
+def _head(label, status="Datos verificados"):
     """Inyecta el tema y pinta las migas de pan de la página."""
     theme.inject_css()
-    theme.html(theme.page_head(label))
+    theme.html(theme.page_head(label, status=status))
 
 
 def _section(title, hint=""):
@@ -167,8 +168,10 @@ def login(c):
                 )
                 if not (preview or key_is_valid(entered_key)):
                     if entered_key:
-                        st.error("Clave incorrecta. Verifica que sea la clave entregada con la instalación "
-                                 "(distingue mayúsculas y minúsculas) o pídela a quien instaló el sistema.")
+                        st.error(
+                            "Clave incorrecta. Verifica que sea la clave entregada con la instalación "
+                            "(distingue mayúsculas y minúsculas) o pídela a quien instaló el sistema."
+                        )
                     return
 
                 with st.form("bootstrap"):
@@ -818,10 +821,18 @@ def quality_view(c, token):
                 from gsreview.application.scenarios import activate_external
 
                 st.button(
-                    "Usar como escenario externo", key="activate_external_csv",
-                    on_click=activate_external, args=(st.session_state, validated_data,
-                        {"filename": getattr(uploaded_csv, "name", "CSV externo"),
-                         "source_sha256": hashlib.sha256(content).hexdigest(), "validation": "CSV structure only"}),
+                    "Usar como escenario externo",
+                    key="activate_external_csv",
+                    on_click=activate_external,
+                    args=(
+                        st.session_state,
+                        validated_data,
+                        {
+                            "filename": getattr(uploaded_csv, "name", "CSV externo"),
+                            "source_sha256": hashlib.sha256(content).hexdigest(),
+                            "validation": "CSV structure only",
+                        },
+                    ),
                 )
                 st.info(
                     "Vista previa únicamente. Los registros no se han guardado "
@@ -1161,6 +1172,84 @@ def profile(c, token):
         st.dataframe(pd.DataFrame(c.reviews.history(token)), hide_index=True)
 
 
+# --------------------------------------------------------------------------------------------
+# Asistente geotécnico híbrido (Gemini + Offline)
+# --------------------------------------------------------------------------------------------
+
+
+def assistant_view(c, token):
+    c.auth.authorize(token, "read")
+    has_key = c.assistant.has_api_key()
+    _head("Asistente IA", status="Gemini Flash conectado" if has_key else "Modo Offline")
+    st.title("Asistente")
+    st.caption(
+        "Consulta métricas verificadas de prismas, episodios, calidad de datos y formato CSV. "
+        "Opera en modo híbrido con Gemini Flash y respaldo automático Offline."
+    )
+
+    c1, c2 = st.columns([2.2, 1.0])
+    with c1:
+        prefer_ai = st.toggle(
+            "Usar Gemini Flash (si no hay conexión o clave, usa respaldo Offline)",
+            value=has_key,
+            disabled=not has_key,
+            key="assistant_prefer_ai",
+        )
+    with c2:
+        if st.button("Limpiar conversación", key="assistant_clear", width="stretch"):
+            st.session_state.assistant_messages = []
+            st.rerun()
+
+    if "assistant_messages" not in st.session_state:
+        st.session_state.assistant_messages = [
+            {
+                "role": "assistant",
+                "content": (
+                    "Hola. Soy el asistente de apoyo de **GeoSlope Review**. "
+                    "Puedes preguntarme por el panorama general, prismas específicos (ej. `30-1994`), "
+                    "episodios pendientes, indicadores `q99` o el formato CSV."
+                ),
+                "mode": "offline",
+            }
+        ]
+
+    quick_prompts = (
+        ("Resumen general", "Dame un resumen general del estado actual del monitoreo."),
+        ("Top prismas críticos", "¿Cuáles son los 5 prismas con mayor tasa de movimiento?"),
+        ("Episodios pendientes", "¿Cuántos episodios están pendientes de revisión humana?"),
+        ("Formato CSV", "¿Qué columnas y reglas de seguridad exige el archivo CSV?"),
+    )
+    q_cols = st.columns(len(quick_prompts))
+    queued_prompt = None
+    for idx, (label, text) in enumerate(quick_prompts):
+        if q_cols[idx].button(label, key=f"assistant_quick_{idx}", width="stretch"):
+            queued_prompt = text
+
+    for msg in st.session_state.assistant_messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg["role"] == "assistant" and msg.get("mode"):
+                mode_label = {
+                    "gemini": "Respondido con Gemini Flash · datos verificados",
+                    "offline_fallback": "Respaldo Offline automático · datos verificados",
+                    "offline": "Motor Offline · datos verificados",
+                }.get(msg["mode"], "Datos verificados")
+                st.caption(mode_label)
+
+    typed_prompt = st.chat_input("Consulta sobre prismas, episodios, calidad de datos o CSV...")
+    prompt = queued_prompt or typed_prompt
+    if prompt:
+        history = list(st.session_state.assistant_messages)
+        st.session_state.assistant_messages.append({"role": "user", "content": prompt})
+        result = c.assistant.ask(token, prompt, history=history, prefer_ai=bool(prefer_ai))
+        st.session_state.assistant_messages.append(
+            {"role": "assistant", "content": result["answer"], "mode": result["mode"]}
+        )
+        st.rerun()
+
+    st.info(NOTICE)
+
+
 VIEWS = dict(
     zip(
         NAV,
@@ -1171,6 +1260,7 @@ VIEWS = dict(
             prisms,
             quality_view,
             report_view,
+            assistant_view,
             users_view,
             audit_view,
             backups_view,

@@ -33,6 +33,12 @@ ROUTES = (
     ),
     ("Reportes", "Reportes", "export", "M5 2h9l5 5v15H5z M14 2v6h5 M8 12h8 M8 16h8"),
     (
+        "Asistente",
+        "Asistente IA",
+        "read",
+        "M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z",
+    ),
+    (
         "Usuarios",
         "Usuarios",
         "users",
@@ -50,6 +56,7 @@ GROUPS = {
     "Prismas": "Análisis",
     "Calidad de datos": "Análisis",
     "Reportes": "Análisis",
+    "Asistente": "Análisis",
     "Usuarios": "Administración",
     "Auditoría": "Administración",
 }
@@ -92,7 +99,9 @@ def _initials(name):
 
 def render_navigation(c, token, actor):
     choices = permitted_pages(c, token)
-    nav_scenario = st.session_state.get("scenario_selector") or st.session_state.get("active_scenario", "historical")
+    nav_scenario = st.session_state.get("scenario_selector") or st.session_state.get(
+        "active_scenario", "historical"
+    )
     page = st.session_state.get("current_page", st.session_state.get("nav", choices[0]))
     if page not in choices:
         page = choices[0]
@@ -120,7 +129,9 @@ def render_navigation(c, token, actor):
                         theme.html(theme.sidebar_group(last_group))
                     with st.container(key="rail_" + str(i)):
                         st.button(
-                            "Análisis" if destination == "Prismas" and nav_scenario != "historical" else label,
+                            "Análisis"
+                            if destination == "Prismas" and nav_scenario != "historical"
+                            else label,
                             key="rail_" + destination,
                             type="primary" if destination == page else "secondary",
                             width="stretch",

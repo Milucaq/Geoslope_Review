@@ -15,6 +15,7 @@ from gsreview.application.synthetic import SyntheticService
 from gsreview.application.science import ScienceService
 from gsreview.application.scenario_review import ScenarioReviewService
 from gsreview.application.persistence import PersistenceService
+from gsreview.application.assistant import AssistantService
 
 APP_ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,7 +32,9 @@ class Container:
         self.runtime = Path(
             runtime or os.environ.get("GEOSLOPE_RUNTIME", APP_ROOT / "data/runtime")
         ).resolve()
-        self.brand = yaml.safe_load((APP_ROOT / "config/app_config.yaml").read_text(encoding="utf-8"))
+        self.brand = yaml.safe_load(
+            (APP_ROOT / "config/app_config.yaml").read_text(encoding="utf-8")
+        )
         self.store = Store(self.runtime / "geoslope_review.db")
         self.cipher = LocalCipher(
             os.environ.get("GEOSLOPE_KEY_FILE", str(self.runtime / "master.key"))
@@ -45,5 +48,8 @@ class Container:
         self.settings = SettingsService(self.auth)
         self.synthetic = SyntheticService(self.auth)
         self.science = ScienceService(self.auth, self.reader)
-        self.scenario_reviews = ScenarioReviewService(self.auth, self.runtime / "scenario_reviews.db")
+        self.scenario_reviews = ScenarioReviewService(
+            self.auth, self.runtime / "scenario_reviews.db"
+        )
         self.persistence = PersistenceService(self.auth)
+        self.assistant = AssistantService(self.auth, self.reader, self.reviews, app_root=APP_ROOT)

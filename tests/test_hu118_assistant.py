@@ -1,0 +1,77 @@
+"""Pruebas automatizadas del asistente geotécnico híbrido (Gemini + Offline)."""
+
+import json
+import urllib.error
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from gsreview.application.assistant import AssistantService
+from gsreview.domain.rules import AccessDenied, ValidationError
+
+
+def test_assistant_offline_answers_summary_prism_csv_and_episodes(app, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    service = AssistantService(app.auth, app.reader, app.reviews, app_root=None)
+    assert not service.has_api_key()
+
+    res_general = service.ask(app.test_admin, "Dame un resumen general", prefer_ai=True)
+    assert res_general["mode"] == "offline"
+    assert "Prismas monitoreados" in res_general["answer"]
+
+    res_prism = service.ask(app.test_admin, "Resume el prisma 30-1994", prefer_ai=False)
+    assert res_prism["mode"] == "offline"
+    assert "30-1994" in res_prism["answer"]
+    assert "Coordenadas" in res_prism["answer"]
+
+    res_csv = service.ask(app.test_admin, "¿Qué columnas exige el archivo CSV?", prefer_ai=False)
+    assert "source_record_id" in res_csv["answer"]
+    assert "10 MB" in res_csv["answer"]
+
+    res_ep = service.ask(app.test_admin, "¿Cuántos episodios están pendientes?", prefer_ai=False)
+    assert "Total de episodios" in res_ep["answer"]
+
+
+def test_assistant_hybrid_uses_gemini_and_falls_back_on_error(app, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+
+    def fake_ok(url, payload):
+        assert "gemini-flash-latest:generateContent" in url
+        body = json.loads(payload.decode("utf-8"))
+        assert "resumen_sistema" in body["contents"][-1]["parts"][0]["text"]
+        return json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": "Respuesta verificada con Gemini."}]}}]}
+        )
+
+    svc_ok = AssistantService(app.auth, app.reader, app.reviews, transport=fake_ok)
+    res_ok = svc_ok.ask(app.test_admin, "¿Cómo está el talud?", prefer_ai=True)
+    assert res_ok["mode"] == "gemini"
+    assert res_ok["answer"] == "Respuesta verificada con Gemini."
+
+    def fake_fail(url, payload):
+        raise urllib.error.URLError("sin conexion")
+
+    svc_fail = AssistantService(app.auth, app.reader, app.reviews, transport=fake_fail)
+    res_fail = svc_fail.ask(app.test_admin, "Top prismas críticos", prefer_ai=True)
+    assert res_fail["mode"] == "offline_fallback"
+    assert "Top 5 prismas" in res_fail["answer"]
+
+
+def test_assistant_enforces_auth_and_validation(app):
+    with pytest.raises(AccessDenied):
+        app.assistant.ask("token-invalido", "Hola")
+
+    with pytest.raises(ValidationError):
+        app.assistant.ask(app.test_admin, "   ")
+
+
+def test_assistant_ui_renders_cleanly(app, monkeypatch):
+    monkeypatch.setenv("GEOSLOPE_RUNTIME", str(app.runtime))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    at = AppTest.from_file(str(app.app_root / "app.py"), default_timeout=20)
+    at.session_state["token"] = app.test_admin
+    at.session_state["nav"] = "Asistente"
+    at.run()
+
+    assert not at.exception and not at.error
+    assert any(t.value == "Asistente" for t in at.title)
