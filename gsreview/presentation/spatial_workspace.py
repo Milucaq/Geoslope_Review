@@ -35,6 +35,7 @@ def _clear(last_date):
         "sx_search": "",
         "sx_state": "Todos",
         "sx_candidates": False,
+        "sx_prisms": [],
         "sx_labels": False,
         "sx_dimension": "3D",
         "sx_terrain": False,
@@ -89,7 +90,24 @@ def render_workspace(c, token):
                     st.session_state.clear()
                     st.rerun()
                 st.toggle("Mostrar ficha", key="sx_detail", value=True)
-        _render_body(c, token)
+        source_type = {
+            "historical": "Datos originales", "external": "Datos externos",
+            "john_henry": "Escenario experimental",
+        }[st.session_state.get("active_scenario", "historical")]
+        st.caption("Fuente de datos: " + source_type + " · seleccionada en el menú de escenarios")
+
+        if source_type == "Datos externos":
+            from gsreview.presentation.external_spatial_workspace import (
+                render_external_workspace,
+            )
+
+            render_external_workspace(c, token)
+        elif source_type == "Escenario experimental":
+            from gsreview.presentation.john_henry_workspace import render_john_henry_workspace
+
+            render_john_henry_workspace(c, token)
+        else:
+            _render_body(c, token)
 
 
 @st.fragment
@@ -156,6 +174,27 @@ def _render_content(c, token):
             on_click=_clear,
             args=(last,),
         )
+        prism_options = sorted(
+            c.reader.rows.prism_id.dropna().unique().tolist()
+        )
+
+        prism_columns = st.columns([4, 1], vertical_alignment="bottom", gap="small")
+
+        selected_prisms = prism_columns[0].multiselect(
+            "Prismas a visualizar",
+            options=prism_options,
+            placeholder="Todos los prismas",
+            key="sx_prisms",
+            disabled=terrain_active,
+        )
+
+        prism_columns[1].button(
+            "Mostrar todos",
+            key="sx_clear_prisms",
+            disabled=terrain_active or not selected_prisms,
+            on_click=lambda: st.session_state.update({"sx_prisms": []}),
+            width="stretch",
+        )
     if st.toggle(
         "Mostrar relieve de Century Mine",
         key="sx_terrain",
@@ -172,7 +211,13 @@ def _render_content(c, token):
     )
     cutoff = pd.Timestamp(datetime.combine(day, time.max))
     points = service.points(token, cutoff)
-    visible = filter_points(points, search, state, candidates)
+    visible = filter_points(
+        points,
+        search,
+        state,
+        candidates,
+        selected_prisms,
+    )
     if visible.empty:
         with st.container(key="spatial_empty"):
             st.info(
@@ -241,9 +286,25 @@ def _render_content(c, token):
             )
             if dimension == "3D" and not st.session_state.get("sx_focus", False):
                 figure.update_layout(scene_camera={"eye": {"x": 1.4, "y": 1.4, "z": 1.1}})
-            event = render_scene(
-                figure, str(st.session_state.get("sx_camera_revision", 0)) + dimension
-            )
+            engine = "Plotly"
+            if dimension == "3D":
+                engine = st.radio("Motor 3D de prismas", ["Plotly", "Three.js"],
+                                  horizontal=True, key="sx_prism_engine")
+            if engine == "Three.js":
+                from gsreview.presentation.three_component import render_three_instrumental
+
+                surface = st.toggle("Superficie TIN experimental", value=True,
+                                    key="sx_instrumental_tin")
+                st.caption("Interpolación geométrica de prismas, no levantamiento topográfico ni mapa de riesgo. "
+                           "Se omiten sitios duplicados y aristas mayores a tres veces la mediana "
+                           "de distancia al vecino más próximo. Los filtros no reconstruyen la malla.")
+                event = render_three_instrumental(
+                    points, visible, selected, labels, st.session_state.get("sx_focus", False),
+                    surface, f"{day}-{st.session_state.get('sx_camera_revision', 0)}")
+            else:
+                event = render_scene(
+                    figure, str(st.session_state.get("sx_camera_revision", 0)) + dimension
+                )
             selection = accept_selection(event, valid_ids, st.session_state.get("sx_last_nonce"))
             if selection:
                 st.session_state.sx_pending_selection, _, st.session_state.sx_last_nonce = selection
@@ -306,15 +367,27 @@ def _render_detail(c, token, service, chosen, visible, cutoff):
         + "".join(
             f"<tr><td>{axis}</td><td>{value:.4f}</td></tr>"
             for axis, value in (
-                ("Easting", location.easting),
-                ("Northing", location.northing),
-                ("RL", location.rl),
-            )
+                ("Este", location.easting),
+                ("Norte", location.northing),
+                ("Elevación", location.rl),
+                            )
         )
         + "</table>"
     )
     st.html(table)
-    st.caption("Última observación: " + str(location.timestamp))
+
+    st.markdown("**Última medición disponible**")
+
+    # Fecha completa de la última medición
+    st.markdown(f"**Fecha:** {latest.timestamp}")
+
+    # Desplazamiento reportado, conservando el valor original
+    movement = latest.reported_3d_movement_mm
+    movement_text = "Sin dato" if pd.isna(movement) else f"{movement:.2f} mm"
+
+    st.markdown(f"**Desplazamiento:** {movement_text}")
+
+
     ep_ids = rows.loc[rows.episode_id.ne(""), "episode_id"].unique().tolist()
     candidate_rows = rows.loc[rows.candidate_hybrid.fillna(False)]
     a, b = st.columns(2)

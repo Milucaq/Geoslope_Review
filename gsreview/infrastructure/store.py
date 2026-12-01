@@ -6,6 +6,8 @@ import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from sqlalchemy.pool import NullPool
+from sqlalchemy.engine import make_url
 from sqlalchemy import (
     MetaData,
     Table,
@@ -27,6 +29,14 @@ metadata = MetaData()
 
 def table(name, *columns):
     return Table(name, metadata, *columns)
+
+
+# Additive D.1 migration: snapshots are versioned, never updated in place.
+workspace_records = table("workspace_records",
+    Column("key", String, primary_key=True), Column("actor", String, nullable=False),
+    Column("kind", String, nullable=False), Column("object_id", String, nullable=False),
+    Column("revision", Integer, nullable=False), Column("payload", String, nullable=False),
+    Column("created_at", String, nullable=False))
 
 
 roles = table("roles", Column("name", String, primary_key=True))
@@ -149,18 +159,52 @@ def uid():
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, database_url=None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        if database_url:
+            url = make_url(database_url)
+            if url.get_backend_name() not in {"postgres", "postgresql"}:
+                raise ValueError("DATABASE_URL debe identificar PostgreSQL")
+            self.engine = create_engine(
+                url.set(drivername="postgresql+psycopg"),
+                pool_pre_ping=True, pool_size=2, max_overflow=2,
+                hide_parameters=True,
+                connect_args={"sslmode": "verify-full", "connect_timeout": 15,
+                              "sslrootcert": os.environ.get("GEOSLOPE_DB_CA", "system")},
+            )
+            @event.listens_for(self.engine, "connect")
+            def postgres_schema(connection, _):
+                with connection.cursor() as cursor:
+                    cursor.execute("SET search_path TO geoslope, pg_catalog")
+                connection.commit()
+
+            with self.tx() as c:
+                version = c.scalar(select(app_metadata.c.value).where(
+                    app_metadata.c.key == "schema_version"))
+                if version != "1":
+                    raise RuntimeError("Esquema PostgreSQL incompatible")
+                c.execute(text("SELECT 1 FROM workspace_records LIMIT 1"))
+                c.execute(text("SELECT 1 FROM scenario_reviews LIMIT 1"))
+                c.execute(text("SELECT 1 FROM backup_blobs LIMIT 1"))
+            return
         self.engine = create_engine(
-            "sqlite:///" + str(self.path), connect_args={"check_same_thread": False, "timeout": 20}
+            "sqlite:///" + str(self.path),
+            connect_args={"check_same_thread": False, "timeout": 20},
+            # Returning a connection must also close its SQLite handle. Containers
+            # may outlive a rerun, but should not retain idle file connections.
+            poolclass=NullPool,
         )
 
         @event.listens_for(self.engine, "connect")
         def pragmas(connection, _):
-            connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute("PRAGMA journal_mode=WAL")
+            cursor = connection.cursor()
+            try:
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.execute("PRAGMA journal_mode=WAL")
+            finally:
+                cursor.close()
 
         metadata.create_all(self.engine)
         with self.tx() as c:
@@ -185,7 +229,10 @@ class Store:
     def tx(self):
         # BEGIN IMMEDIATE serializa decisiones sensibles incluso entre procesos.
         with self.lock, self.engine.connect() as c:
-            c.exec_driver_sql("BEGIN IMMEDIATE")
+            if self.engine.dialect.name == "postgresql":
+                c.execute(text("SELECT pg_advisory_xact_lock(7150705)"))
+            else:
+                c.exec_driver_sql("BEGIN IMMEDIATE")
             try:
                 yield c
                 c.commit()

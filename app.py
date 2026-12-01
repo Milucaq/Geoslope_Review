@@ -1,6 +1,7 @@
 """Único punto de navegación; ninguna vista puede evitar el guard de sesión."""
 
 import os
+import logging
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from gsreview.domain.rules import AccessDenied, ValidationError
 from gsreview.presentation.views import login, VIEWS
 from gsreview.presentation.navigation import render_navigation
 from gsreview.configuration import BRAND
+from gsreview.presentation.scenarios import render_scenario_selector, render_scenario_page
 
 
 @st.cache_resource
@@ -53,7 +55,21 @@ def main():
                 st.session_state.pop("recovery_once", None)
                 st.rerun()
             return
+        from gsreview.application.scenarios import bind_session
+        bind_session(st.session_state, token)
+        scenario_slot = st.sidebar.container()
         page = render_navigation(c, token, actor)
+        # Keep forced password-change/profile flows under their existing permissions.
+        if page in {"Inicio", "Vista espacial", "Calidad de datos", "Prismas",
+                    "Bandeja de revisión", "Reportes"}:
+            c.auth.authorize(token, "read")
+            active = render_scenario_selector(token, scenario_slot)
+            from gsreview.presentation.persistence import scenario_controls
+            scenario_controls(c, token, active)
+            from gsreview.presentation.workflow import render_workflow
+            render_workflow(c, token, active, page)
+            if render_scenario_page(active, page, c, token):
+                return
         if page != "Vista espacial":
             st.session_state.pop("spatial_access_logged", None)
         VIEWS[page](c, token)
@@ -61,7 +77,8 @@ def main():
         st.error(str(e))
         if "challenge" in st.session_state and "expir" in str(e):
             st.session_state.pop("challenge", None)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).error("GeoSlope error: %s", type(exc).__name__)
         st.error(
             "No se pudo completar la operación. Verifica la instalación y la integridad de los datos; el administrador puede consultar la documentación local."
         )

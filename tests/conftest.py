@@ -9,6 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gsreview.application.container import Container
 
 
+@pytest.fixture(autouse=True)
+def isolated_database_environment(monkeypatch):
+    for key in ("DATABASE_URL", "GEOSLOPE_MASTER_KEY", "GEOSLOPE_REQUIRE_POSTGRES"):
+        monkeypatch.delenv(key, raising=False)
+
+
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     clock = [time.time() + 60]

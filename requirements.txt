@@ -9,9 +9,6 @@ xlrd==2.0.1
 
 matplotlib==3.10.8
 plotly==7.1.0
-nbformat==5.11.1
-nbclient==0.11.0
-ipykernel==7.4.0
 
 scikit-learn==1.8.0
 scipy==1.17.0
@@ -27,3 +24,4 @@ cryptography==50.0.2
 qrcode==8.2
 Pillow==13.0.0
 PyYAML==6.0.3
+psycopg[binary]==3.3.9
