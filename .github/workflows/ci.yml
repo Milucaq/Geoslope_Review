@@ -20,10 +20,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+
   code-quality:
-    name: 1. Calidad y Estilo (Ruff)
+    name: 1. Construcción y calidad (Python + Three.js)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
 
     steps:
       - name: Descargar repositorio
@@ -63,8 +64,31 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: assets/three_component/package-lock.json
+      - name: Reconstruir bundle sin checkpoints ni raster original
+        working-directory: assets/three_component
+        run: |
+          npm ci --ignore-scripts --no-fund
+          npm run build
+          npm audit
+      - name: Verificar bundle versionado y procedencia
+        run: |
+          python scripts/verify_release_assets.py --write-bundle-manifest
+          git diff --exit-code -- assets/three_component/bundle
+      - name: Arranque frío con runtime temporal y Chronos deshabilitado
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e .
+          python scripts/verify_clean_start.py
+
   security-audit:
-    name: 2. Seguridad de producción (Bandit & pip-audit)
+    name: '2. Seguridad y revisión OWASP Top 10:2025'
+    needs: code-quality
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -146,8 +170,21 @@ jobs:
           path: chronos-audit.json
           if-no-files-found: warn
 
+      - name: Verificar y publicar matriz OWASP
+        if: always()
+        run: python scripts/verify_owasp_review.py
+      - name: Conservar matriz OWASP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geoslope-owasp-review
+          path: docs/security/OWASP_TOP10_2025.md
+          if-no-files-found: error
+
   artifact-integrity:
     name: 3. Integridad de Artefactos (SHA-256)
+    needs: security-audit
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -174,85 +211,12 @@ jobs:
         run: |
           python scripts/verify_integrity.py
 
-  frontend-assets:
-    name: Bundle Three.js y arranque limpio Linux
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: assets/three_component/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: requirements.txt
-      - name: Reconstruir bundle sin checkpoints ni raster original
-        working-directory: assets/three_component
-        run: |
-          npm ci --ignore-scripts --no-fund
-          npm run build
-          npm audit
-      - name: Verificar bundle versionado y procedencia
-        run: |
-          python scripts/verify_release_assets.py --write-bundle-manifest
-          git diff --exit-code -- assets/three_component/bundle
-      - name: Arranque frío con runtime temporal y Chronos deshabilitado
-        run: |
-          python -m pip install -r requirements.txt
-          python -m pip install -e .
-          python scripts/verify_clean_start.py
-
-  unit-domain-tests:
-    name: 4. Pruebas Unitarias, Dominio y Seguridad
-    needs:
-      - code-quality
-      - security-audit
-      - artifact-integrity
-    if: always() && !cancelled()
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Descargar repositorio
-        uses: actions/checkout@v4
-
-      - name: Configurar Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-
-      - name: Instalar dependencias de pruebas
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
-          python -m pip install -e .
-
-      - name: Ejecutar pruebas unitarias, criptográficas y de datos
-        run: |
-          python -m pytest -v \
-            tests/test_phase7_security.py \
-            tests/test_csv_import.py \
-            tests/test_login_theme.py \
-            tests/test_hu*.py \
-            --junitxml=pytest-unit-results.xml
-
   integration-coverage:
-    name: 5. Integración, UI y Cobertura (>= 90%)
-    needs:
-      - code-quality
-      - security-audit
-      - artifact-integrity
+    name: 4. Pruebas automatizadas e integración (>= 90%)
+    needs: artifact-integrity
     if: always() && !cancelled()
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - name: Descargar repositorio
@@ -277,7 +241,17 @@ jobs:
         run: |
           python scripts/verify_integrity.py
 
+      - name: Ejecutar pruebas unitarias, criptográficas y de datos
+        run: |
+          python -m pytest -v \
+            tests/test_phase7_security.py \
+            tests/test_csv_import.py \
+            tests/test_login_theme.py \
+            tests/test_hu*.py \
+            --junitxml=pytest-unit-results.xml
+
       - name: Ejecutar suite integral y validar umbral de cobertura
+        if: always() && !cancelled()
         run: |
           python -m pytest -q tests \
             --junitxml=pytest-results.xml \
@@ -292,79 +266,81 @@ jobs:
         with:
           name: geoslope-test-results
           path: |
+            pytest-unit-results.xml
             pytest-results.xml
             coverage.xml
           if-no-files-found: warn
 
   quality-gate:
-    name: 6. Compuerta de Calidad (Resumen Acumulado)
-    needs:
-      - code-quality
-      - security-audit
-      - artifact-integrity
-      - unit-domain-tests
-      - integration-coverage
-      - frontend-assets
+    name: 5. Compuerta de calidad
+    needs: [code-quality, security-audit, artifact-integrity, integration-coverage]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-
     env:
-      RES_QUALITY: ${{ needs.code-quality.result }}
-      RES_SECURITY: ${{ needs.security-audit.result }}
-      RES_INTEGRITY: ${{ needs.artifact-integrity.result }}
-      RES_UNIT: ${{ needs.unit-domain-tests.result }}
-      RES_INTEGRATION: ${{ needs.integration-coverage.result }}
-      RES_FRONTEND: ${{ needs.frontend-assets.result }}
-
+      BUILD: ${{ needs.code-quality.result }}
+      SECURITY: ${{ needs.security-audit.result }}
+      INTEGRITY: ${{ needs.artifact-integrity.result }}
+      TESTS: ${{ needs.integration-coverage.result }}
     steps:
-      - name: Consolidar resultados y publicar resumen ejecutivo
+      - name: Consolidar resultados y bloquear fallos
         run: |
-          badge() {
-            if [ "$1" = "success" ]; then
-              echo "✅ Aprobado"
-            else
-              echo "❌ Fallido ($1)"
-            fi
-          }
-
-          {
-            echo "## 📊 Resumen Acumulado del Pipeline CI — GeoSlope Review"
-            echo ""
-            echo "| Etapa del Pipeline | Herramientas / Alcance | Estado |"
-            echo "| :--- | :--- | :---: |"
-            echo "| **1. Calidad y Estilo** | Ruff Linter + Compilación de sintaxis Python | $(badge "$RES_QUALITY") |"
-            echo "| **2. Seguridad de producción** | Bandit (SAST) + pip-audit (SCA) + pip check + Higiene Git | $(badge "$RES_SECURITY") |"
-            echo "| **3. Integridad Criptográfica** | Verificación SHA-256 de 17 artefactos congelados | $(badge "$RES_INTEGRITY") |"
-            echo "| **4. Pruebas Unitarias y Dominio** | Seguridad Argon2id/AES-GCM/TOTP, CSV, Sintéticos y Tema | $(badge "$RES_UNIT") |"
-            echo "| **5. Integración, UI y Cobertura** | Suite completa Pytest + AppTest + Cobertura >= 90% | $(badge "$RES_INTEGRATION") |"
-            echo "| **6. Recursos y Linux** | Bundle reproducible, activos optimizados, arranque temporal sin Chronos | $(badge "$RES_FRONTEND") |"
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
-
           failed=0
-          for pair in \
-            "1. Calidad y Estilo:$RES_QUALITY" \
-            "2. Seguridad y Librerías:$RES_SECURITY" \
-            "3. Integridad de Artefactos:$RES_INTEGRITY" \
-            "4. Pruebas Unitarias y Dominio:$RES_UNIT" \
-            "5. Integración, UI y Cobertura:$RES_INTEGRATION" \
-            "6. Recursos y Linux:$RES_FRONTEND"; do
-            stage="${pair%%:*}"
-            status="${pair##*:}"
-            if [ "$status" != "success" ]; then
-              echo "::error::Etapa fallida en el pipeline acumulado: $stage (estado: $status)"
-              failed=$((failed + 1))
-            else
-              echo "Etapa aprobada: $stage"
-            fi
+          echo '## Compuerta de calidad' >> "$GITHUB_STEP_SUMMARY"
+          for stage in BUILD SECURITY INTEGRITY TESTS; do
+            status="${!stage}"
+            echo "- $stage: $status" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$status" != success ]; then failed=1; fi
           done
+          exit "$failed"
 
-          if [ "$failed" -gt 0 ]; then
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "> ❌ **Resultado Global:** Se detectaron fallos en **$failed** etapa(s). Revisa el detalle de cada bloque arriba." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          else
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "> ✅ **Resultado Global:** Las compuertas del entorno web finalizaron exitosamente. El worker opcional tiene una auditoría separada y no está habilitado en Render." >> "$GITHUB_STEP_SUMMARY"
-          fi
+  deploy:
+    name: 6. Despliegue Render y validación
+    needs: quality-gate
+    if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+      APP_URL: ${{ vars.GEOSLOPE_APP_URL }}
+      COMMIT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Solicitar despliegue del commit aprobado y verificar resultado
+        run: |
+          python - <<'PY'
+          import json, os, time, urllib.request
+          key, service, url, sha = (os.environ.get(k, "") for k in ("RENDER_API_KEY", "RENDER_SERVICE_ID", "APP_URL", "COMMIT_SHA"))
+          if not all((key, service, url, sha)) or not url.startswith("https://"):
+              raise SystemExit("Configurar secreto RENDER_API_KEY y variables RENDER_SERVICE_ID y GEOSLOPE_APP_URL (HTTPS).")
+          base = "https://api.render.com/v1/services/" + service + "/deploys"
+          def request(endpoint, payload=None):
+              req = urllib.request.Request(endpoint, data=json.dumps(payload).encode() if payload is not None else None,
+                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as res:
+                  return json.load(res)
+          deploy = request(base, {"commitId": sha})
+          deploy_id = deploy["id"]
+          for _ in range(90):
+              result = request(base + "/" + deploy_id)
+              status = result["status"]
+              print("Render:", status, flush=True)
+              if status == "live":
+                  if result.get("commit", {}).get("id") != sha:
+                      raise SystemExit("El commit desplegado no coincide con el aprobado.")
+                  break
+              if status in {"build_failed", "update_failed", "pre_deploy_failed", "canceled", "deactivated"}:
+                  raise SystemExit("Despliegue no exitoso: " + status)
+              time.sleep(10)
+          else:
+              raise SystemExit("Tiempo de espera agotado.")
+          with urllib.request.urlopen(url.rstrip("/") + "/_stcore/health", timeout=30) as res:
+              if res.status != 200 or res.read().strip().lower() != b"ok":
+                  raise SystemExit("Health check incorrecto.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("## Render: despliegue y health check aprobados\n- Commit: " + sha + "\n- Deploy ID: " + deploy_id + "\n")
+          PY
