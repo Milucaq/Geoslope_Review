@@ -86,8 +86,9 @@ jobs:
           python scripts/verify_clean_start.py
 
   security-audit:
-    name: 2. Seguridad y revisión OWASP Top 10:2025
+    name: '2. Seguridad y revisión OWASP Top 10:2025'
     needs: code-quality
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -183,6 +184,7 @@ jobs:
   artifact-integrity:
     name: 3. Integridad de Artefactos (SHA-256)
     needs: security-audit
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -212,6 +214,7 @@ jobs:
   integration-coverage:
     name: 4. Pruebas automatizadas e integración (>= 90%)
     needs: artifact-integrity
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 35
 
@@ -248,6 +251,7 @@ jobs:
             --junitxml=pytest-unit-results.xml
 
       - name: Ejecutar suite integral y validar umbral de cobertura
+        if: always() && !cancelled()
         run: |
           python -m pytest -q tests \
             --junitxml=pytest-results.xml \
@@ -293,7 +297,7 @@ jobs:
   deploy:
     name: 6. Despliegue Render y validación
     needs: quality-gate
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
@@ -303,6 +307,9 @@ jobs:
       APP_URL: ${{ vars.GEOSLOPE_APP_URL }}
       COMMIT_SHA: ${{ github.sha }}
     steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Solicitar despliegue del commit aprobado y verificar resultado
         run: |
           python - <<'PY'
