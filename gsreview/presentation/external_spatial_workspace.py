@@ -4,8 +4,10 @@ import plotly.graph_objects as go
 import streamlit as st
 import hashlib
 
+from gsreview.analytics.synthetic import sample_demo_csv_bytes
 from gsreview.application.csv_import import MAX_FILE_SIZE, validate_csv
 from gsreview.application.external_spatial import prepare_external_points
+from gsreview.configuration import COLORS
 from gsreview.domain.rules import ValidationError
 
 
@@ -14,8 +16,10 @@ def render_external_workspace(c=None, token=None, mode="full"):
         "Datos externos temporales. No se modifican las mediciones "
         "históricas ni los resultados de los modelos."
     )
-    st.caption("Columna opcional para análisis científico: reported_3d_movement_mm, "
-               "magnitud escalar reportada en milímetros. Vacío significa desconocido.")
+    st.caption(
+        "Columna opcional para análisis científico: reported_3d_movement_mm, "
+        "magnitud escalar reportada en milímetros. Vacío significa desconocido."
+    )
 
     uploaded = st.file_uploader(
         "Seleccionar CSV validable",
@@ -28,6 +32,13 @@ def render_external_workspace(c=None, token=None, mode="full"):
         st.caption(
             "Columnas requeridas: source_record_id, prism_id, timestamp, "
             "easting, northing, rl, movement_rate_mm_per_day, elapsed_hours."
+        )
+        st.download_button(
+            "Descargar CSV de ejemplo (demo)",
+            data=sample_demo_csv_bytes(),
+            file_name="geoslope_demo_externo.csv",
+            mime="text/csv",
+            key="hu110_download_demo_csv",
         )
         return
 
@@ -53,7 +64,8 @@ def render_external_workspace(c=None, token=None, mode="full"):
     if uploaded is not None:
         st.session_state.scenario_external_source = {
             "filename": getattr(uploaded, "name", "CSV externo"),
-            "source_sha256": hashlib.sha256(content).hexdigest(), "validation": "CSV structure only",
+            "source_sha256": hashlib.sha256(content).hexdigest(),
+            "validation": "CSV structure only",
         }
     st.success("Archivo validado correctamente.")
     st.caption("Estructura CSV validada; CRS y datum pendientes. La carga no ejecuta inferencia.")
@@ -67,6 +79,7 @@ def render_external_workspace(c=None, token=None, mode="full"):
     if mode == "data":
         st.dataframe(validated.head(100), hide_index=True)
         from gsreview.presentation.workflow import continue_to
+
         continue_to("Continuar al visor", "Vista espacial", "flow_external_view")
         return
 
@@ -139,8 +152,33 @@ def render_external_workspace(c=None, token=None, mode="full"):
         title="Ubicaciones instrumentales · datos externos",
         height=550,
         template="plotly_white",
+        paper_bgcolor=COLORS["spatial_panel"],
+        plot_bgcolor=COLORS["spatial_panel"],
+        font={"color": COLORS["spatial_text"]},
         margin={"l": 20, "r": 20, "t": 60, "b": 40},
+        scene={
+            "bgcolor": COLORS["spatial_panel"],
+            "aspectmode": "data",
+            "xaxis": {
+                "title": "Este (Easting)",
+                "backgroundcolor": COLORS["spatial_panel"],
+                "gridcolor": COLORS["spatial_grid"],
+            },
+            "yaxis": {
+                "title": "Norte (Northing)",
+                "backgroundcolor": COLORS["spatial_panel"],
+                "gridcolor": COLORS["spatial_grid"],
+            },
+            "zaxis": {
+                "title": "Elevación (RL)",
+                "backgroundcolor": COLORS["spatial_panel"],
+                "gridcolor": COLORS["spatial_grid"],
+            },
+        },
     )
+    if dimension != "3D":
+        figure.update_xaxes(gridcolor=COLORS["spatial_grid"])
+        figure.update_yaxes(gridcolor=COLORS["spatial_grid"])
 
     st.plotly_chart(figure, width="stretch")
 
@@ -167,9 +205,11 @@ def render_external_workspace(c=None, token=None, mode="full"):
     if c is not None:
         from gsreview.application.workflow import data_version
         from gsreview.presentation.science import render_prism_detail
+
         st.session_state.scenario_visualized = ("external", data_version(validated))
         if chosen != "Todos":
             render_prism_detail(c, token, "external", validated, chosen, validated.timestamp.max())
         else:
             from gsreview.presentation.workflow import continue_to
+
             continue_to("Continuar al análisis", "Prismas", "flow_external_analyze")

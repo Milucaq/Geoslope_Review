@@ -248,3 +248,92 @@ def generate_synthetic_monitoring_data(config: SyntheticConfig | None = None) ->
         "semilla": cfg.seed,
     }
     return {"records": records_df, "episodes": episodes_df, "summary": summary, "config": cfg}
+
+
+CSV_EXPORT_COLUMNS = (
+    "source_record_id",
+    "prism_id",
+    "timestamp",
+    "easting",
+    "northing",
+    "rl",
+    "reported_3d_movement_mm",
+    "movement_rate_mm_per_day",
+    "elapsed_hours",
+)
+
+
+def export_synthetic_records_to_csv(records_df: pd.DataFrame) -> bytes:
+    """Exporta mediciones sintéticas evaluables en formato CSV compatible con validate_csv."""
+    if records_df is None or records_df.empty:
+        raise ValidationError("No existen mediciones sintéticas para exportar.")
+    missing = [col for col in CSV_EXPORT_COLUMNS if col not in records_df.columns]
+    if missing:
+        raise ValidationError("Faltan columnas requeridas para exportar: " + ", ".join(missing))
+
+    export_df = records_df.copy()
+    if "model_eligible" in export_df.columns:
+        export_df = export_df.loc[export_df["model_eligible"].fillna(False)].copy()
+    export_df = export_df.dropna(
+        subset=["easting", "northing", "rl", "reported_3d_movement_mm", "movement_rate_mm_per_day"]
+    ).copy()
+    if export_df.empty:
+        raise ValidationError("No hay registros evaluables válidos para exportar a CSV.")
+
+    ts = pd.to_datetime(export_df["timestamp"], errors="coerce", utc=True)
+    export_df["timestamp"] = ts.dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    export_df = export_df.loc[:, CSV_EXPORT_COLUMNS]
+    return export_df.to_csv(index=False, lineterminator="\n").encode("utf-8")
+
+
+def sample_demo_csv_bytes(seed: int = 42) -> bytes:
+    """Genera un CSV demo regular (72 lecturas c/12h por prisma) apto para visor, anomalías y pronósticos (24/72/168h)."""
+    rng = np.random.default_rng(seed)
+    start_ts = pd.Timestamp("2026-01-01T00:00:00Z")
+    n_prisms = 6
+    n_steps = 72  # 36 días cada 12h -> permite 3 folds completos incluso a 168h
+    cadence_h = 12.0
+    dt_days = cadence_h / 24.0
+
+    rows = []
+    rec_id = 910001
+    for idx in range(n_prisms):
+        prism_id = f"DEMO-P{idx + 1:02d}"
+        _, _, base_e, base_n, base_rl = SECTORS[idx % len(SECTORS)]
+        e0 = base_e + (idx // len(SECTORS)) * 22.0 + float(rng.normal(0.0, 0.8))
+        n0 = base_n + (idx % 3) * 16.0 + float(rng.normal(0.0, 0.8))
+        rl0 = base_rl + float(rng.normal(0.0, 0.3))
+        is_deformed = idx < 2
+        accel = float(rng.uniform(0.9, 1.5)) if is_deformed else 0.0
+        onset = 28
+
+        cum_disp = 0.0
+        prev_disp = 0.0
+        for step in range(n_steps):
+            ts = start_ts + pd.Timedelta(hours=int(step * cadence_h))
+            noise = abs(float(rng.normal(0.0, 0.25)))
+            if is_deformed and step >= onset:
+                prog = (step - onset + 1) * dt_days
+                cum_disp += accel * dt_days * (1.0 + 0.28 * prog) + noise * 0.4
+            else:
+                cum_disp = max(0.0, cum_disp + float(rng.normal(0.06 * dt_days, 0.08)))
+            disp_mm = round(cum_disp + noise, 4)
+            rate = round(abs(disp_mm - prev_disp) / dt_days, 4) if step > 0 else 0.0
+            prev_disp = disp_mm
+            rows.append(
+                {
+                    "source_record_id": f"D{rec_id}",
+                    "prism_id": prism_id,
+                    "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "easting": round(e0 + disp_mm * 0.0006, 4),
+                    "northing": round(n0 - disp_mm * 0.0005, 4),
+                    "rl": round(rl0 - disp_mm * 0.0004, 4),
+                    "reported_3d_movement_mm": disp_mm,
+                    "movement_rate_mm_per_day": rate,
+                    "elapsed_hours": float(step * cadence_h),
+                }
+            )
+            rec_id += 1
+
+    frame = pd.DataFrame(rows, columns=CSV_EXPORT_COLUMNS)
+    return frame.to_csv(index=False, lineterminator="\n").encode("utf-8")

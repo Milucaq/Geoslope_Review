@@ -27,6 +27,7 @@ NAV = (
     "Prismas",
     "Calidad de datos",
     "Reportes",
+    "Asistente",
     "Usuarios",
     "Auditoría",
     "Copias de seguridad",
@@ -39,10 +40,10 @@ NAV = (
 # --------------------------------------------------------------------------------------------
 
 
-def _head(label):
+def _head(label, status="Datos verificados"):
     """Inyecta el tema y pinta las migas de pan de la página."""
     theme.inject_css()
-    theme.html(theme.page_head(label))
+    theme.html(theme.page_head(label, status=status))
 
 
 def _section(title, hint=""):
@@ -167,8 +168,10 @@ def login(c):
                 )
                 if not (preview or key_is_valid(entered_key)):
                     if entered_key:
-                        st.error("Clave incorrecta. Verifica que sea la clave entregada con la instalación "
-                                 "(distingue mayúsculas y minúsculas) o pídela a quien instaló el sistema.")
+                        st.error(
+                            "Clave incorrecta. Verifica que sea la clave entregada con la instalación "
+                            "(distingue mayúsculas y minúsculas) o pídela a quien instaló el sistema."
+                        )
                     return
 
                 with st.form("bootstrap"):
@@ -788,6 +791,15 @@ def quality_view(c, token):
             "500000,8500000,1200,2.5,24",
             language="csv",
         )
+        from gsreview.analytics.synthetic import sample_demo_csv_bytes
+
+        st.download_button(
+            "Descargar CSV de ejemplo (demo)",
+            data=sample_demo_csv_bytes(),
+            file_name="geoslope_demo_externo.csv",
+            mime="text/csv",
+            key="hu106_download_demo_csv",
+        )
 
     uploaded_csv = st.file_uploader(
         "Seleccionar archivo de mediciones CSV",
@@ -818,10 +830,18 @@ def quality_view(c, token):
                 from gsreview.application.scenarios import activate_external
 
                 st.button(
-                    "Usar como escenario externo", key="activate_external_csv",
-                    on_click=activate_external, args=(st.session_state, validated_data,
-                        {"filename": getattr(uploaded_csv, "name", "CSV externo"),
-                         "source_sha256": hashlib.sha256(content).hexdigest(), "validation": "CSV structure only"}),
+                    "Usar como escenario externo",
+                    key="activate_external_csv",
+                    on_click=activate_external,
+                    args=(
+                        st.session_state,
+                        validated_data,
+                        {
+                            "filename": getattr(uploaded_csv, "name", "CSV externo"),
+                            "source_sha256": hashlib.sha256(content).hexdigest(),
+                            "validation": "CSV structure only",
+                        },
+                    ),
                 )
                 st.info(
                     "Vista previa únicamente. Los registros no se han guardado "
@@ -943,6 +963,35 @@ def _render_synthetic_panel(c, token):
                     y="reported_3d_movement_mm",
                     color="prism_id",
                     title="Desplazamiento 3D sintético acumulado (mm)",
+                ),
+                width="stretch",
+            )
+            from gsreview.analytics.synthetic import export_synthetic_records_to_csv
+            from gsreview.application.scenarios import activate_external
+
+            syn_csv = export_synthetic_records_to_csv(syn_rows)
+            dl_col, ext_col = st.columns(2)
+            dl_col.download_button(
+                "Descargar mediciones sintéticas (CSV)",
+                data=syn_csv,
+                file_name=f"geoslope_sintetico_seed_{summary.get('semilla', 42)}.csv",
+                mime="text/csv",
+                key="syn_download_csv_btn",
+                width="stretch",
+            )
+            validated_syn = validate_csv(syn_csv, filename="sintetico.csv")
+            ext_col.button(
+                "Analizar en escenario CSV externo",
+                key="syn_open_as_external",
+                on_click=activate_external,
+                args=(
+                    st.session_state,
+                    validated_syn,
+                    {
+                        "filename": f"geoslope_sintetico_seed_{summary.get('semilla', 42)}.csv",
+                        "source_sha256": hashlib.sha256(syn_csv).hexdigest(),
+                        "validation": "CSV structure only",
+                    },
                 ),
                 width="stretch",
             )
@@ -1161,6 +1210,122 @@ def profile(c, token):
         st.dataframe(pd.DataFrame(c.reviews.history(token)), hide_index=True)
 
 
+# --------------------------------------------------------------------------------------------
+# Asistente geotécnico híbrido (Gemini + Offline)
+# --------------------------------------------------------------------------------------------
+
+
+def assistant_view(c, token):
+    c.auth.authorize(token, "read")
+    has_key = c.assistant.has_api_key()
+    active_scenario = st.session_state.get("active_scenario", "historical")
+    from gsreview.application.scenarios import SCENARIOS
+    from gsreview.application.workflow import scenario_frame
+
+    active_frame = (
+        scenario_frame(st.session_state, active_scenario)
+        if active_scenario != "historical"
+        else None
+    )
+    scenario_label = SCENARIOS.get(active_scenario, SCENARIOS["historical"]).label
+
+    _head("Asistente IA", status="Gemini Flash conectado" if has_key else "Modo Offline")
+    st.title("Asistente")
+    st.caption(
+        f"Escenario activo: **{scenario_label}** · Responde únicamente sobre monitoreo "
+        "geotécnico y datos verificados de GeoSlope Review."
+    )
+
+    c1, c2 = st.columns([2.2, 1.0])
+    with c1:
+        prefer_ai = st.toggle(
+            "Usar Gemini Flash (respaldo automático Offline)",
+            value=has_key,
+            disabled=not has_key,
+            key="assistant_prefer_ai",
+        )
+    with c2:
+        if st.button("Limpiar conversación", key="assistant_clear", width="stretch"):
+            st.session_state.assistant_messages = []
+            st.rerun()
+
+    if "assistant_messages" not in st.session_state:
+        st.session_state.assistant_messages = [
+            {
+                "role": "assistant",
+                "content": (
+                    "Hola. Soy el asistente de apoyo de **GeoSlope Review**. "
+                    "Puedes preguntarme por el panorama general, prismas específicos (ej. `30-1994`), "
+                    "episodios pendientes, indicadores `q99` o el formato CSV."
+                ),
+                "mode": "offline",
+            }
+        ]
+
+    quick_prompts = (
+        ("Resumen general", "Dame un resumen general del estado actual del monitoreo."),
+        ("Top prismas críticos", "¿Cuáles son los 5 prismas con mayor tasa de movimiento?"),
+        ("Episodios pendientes", "¿Cuántos episodios están pendientes de revisión humana?"),
+        ("Formato CSV", "¿Qué columnas y reglas de seguridad exige el archivo CSV?"),
+    )
+    q_cols = st.columns(len(quick_prompts))
+    queued_prompt = None
+    for idx, (label, text) in enumerate(quick_prompts):
+        if q_cols[idx].button(label, key=f"assistant_quick_{idx}", width="stretch"):
+            queued_prompt = text
+
+    with st.container(height=360):
+        for msg in st.session_state.assistant_messages:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                if msg["role"] == "assistant" and msg.get("mode"):
+                    mode_label = {
+                        "gemini": "Respondido con Gemini Flash · datos verificados",
+                        "guardrail": "Control de alcance · solo monitoreo geotécnico",
+                        "offline_fallback": "Respaldo Offline automático · datos verificados",
+                        "offline": "Motor Offline · datos verificados",
+                    }.get(msg["mode"], "Datos verificados")
+                    st.caption(mode_label)
+
+    with st.form("assistant_prompt_form", clear_on_submit=True):
+        in_col, btn_col = st.columns([5.2, 1.0])
+        typed_prompt = in_col.text_input(
+            "Consulta",
+            placeholder="Consulta sobre prismas, episodios, calidad de datos o CSV...",
+            label_visibility="collapsed",
+            key="assistant_prompt_input",
+        )
+        submitted = btn_col.form_submit_button("Enviar", type="primary", width="stretch")
+
+    nav1, nav2, nav3 = st.columns(3)
+    if nav1.button("Ir a Vista espacial", key="assistant_go_spatial", width="stretch"):
+        _go("Vista espacial")
+    if nav2.button("Ir a Bandeja de revisión", key="assistant_go_inbox", width="stretch"):
+        _go("Bandeja de revisión")
+    if nav3.button("Ir a Datos / CSV", key="assistant_go_data", width="stretch"):
+        _go("Calidad de datos")
+
+    prompt = queued_prompt or (typed_prompt.strip() if submitted else "")
+    if prompt:
+        history = list(st.session_state.assistant_messages)
+        st.session_state.assistant_messages.append({"role": "user", "content": prompt})
+        with st.spinner("Consultando datos verificados..."):
+            result = c.assistant.ask(
+                token,
+                prompt,
+                history=history,
+                prefer_ai=bool(prefer_ai),
+                scenario_id=active_scenario,
+                scenario_frame=active_frame,
+            )
+        st.session_state.assistant_messages.append(
+            {"role": "assistant", "content": result["answer"], "mode": result["mode"]}
+        )
+        st.rerun()
+
+    st.info(NOTICE)
+
+
 VIEWS = dict(
     zip(
         NAV,
@@ -1171,6 +1336,7 @@ VIEWS = dict(
             prisms,
             quality_view,
             report_view,
+            assistant_view,
             users_view,
             audit_view,
             backups_view,
