@@ -129,3 +129,21 @@ def test_assistant_reads_active_external_scenario_and_demo_csv_is_valid(app, mon
     assert ctx["active_scenario"] == "external"
     assert ctx["total_prisms"] == 6
     assert ctx["total_records"] == len(validated)
+
+
+def test_assistant_additional_offline_intents_and_length_limit(app, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    svc = AssistantService(app.auth, app.reader, app.reviews, app_root=None)
+
+    res_q99 = svc.ask(app.test_admin, "¿Qué significa baseline q99?", prefer_ai=False)
+    assert "4.4398" in res_q99["answer"]
+
+    res_cal = svc.ask(app.test_admin, "¿Cuál es la calidad de datos no evaluables?", prefer_ai=False)
+    assert "No evaluables" in res_cal["answer"]
+
+    ep_id = str(app.reader.episodes["episode_id"].iloc[0])
+    res_ep = svc.ask(app.test_admin, f"Explica el episodio {ep_id}", prefer_ai=False)
+    assert ep_id in res_ep["answer"]
+
+    with pytest.raises(ValidationError, match="límite"):
+        svc.ask(app.test_admin, "prisma " * 400, prefer_ai=False)

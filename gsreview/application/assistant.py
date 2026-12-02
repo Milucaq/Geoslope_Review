@@ -314,7 +314,7 @@ class AssistantService:
                     else None,
                     "max_rate_mm_day": round(float(rates.max()), 2) if not rates.empty else None,
                 }
-        ep_match = re.search(r"EP[-_A-Z0-9]+", q_upper)
+        ep_match = re.search(r"\bEP[_-][A-Z0-9_-]+", q_upper)
         if ep_match:
             token_ep = ep_match.group(0)
             eps = self.reader.episodes

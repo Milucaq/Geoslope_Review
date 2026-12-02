@@ -190,7 +190,6 @@ def test_navigation_retains_sector_instrumentation_prism_and_cutoff(
     at.session_state["token"] = app.test_admin
     at.run()
     at.button(key="flow_new_jh").click().run()
-    at.button(key="flow_terrain_prepare").click().run()
     at.selectbox(key="jh_slope_sector").select(1).run()
     next(x for x in at.number_input if x.label == "Prismas simulados").set_value(4)
     next(x for x in at.number_input if x.label == "Días simulados").set_value(45)
